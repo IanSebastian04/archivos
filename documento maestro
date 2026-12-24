@@ -1,0 +1,264 @@
+
+# SaaS de gestión de quintas
+## Documento maestro de arquitectura, auditoría e implementación
+
+**Versión:** 1.0 — Consolidación de etapa 2  
+**Estado:** Aprobado para iniciar la etapa 2, sujeto a controles por bloque.  
+**Plan rector:** Plan de implementación 7.
+
+---
+
+## 1. Objetivo del producto
+
+Construir un SaaS multi-tenant compartido desde el lanzamiento comercial, capaz de administrar múltiples organizaciones y propiedades dentro de una misma plataforma.
+
+- Una organización representa al cliente, propietario o empresa.
+- Una propiedad representa una quinta o establecimiento.
+- Una organización puede administrar varias propiedades.
+- Los usuarios tienen identidad global, pero el acceso operativo se asigna por propiedad.
+- Los clientes se comparten dentro de la organización, no entre organizaciones.
+- Consultas, reservas y operaciones se vinculan a una propiedad.
+- Las suscripciones y los límites comerciales corresponden a la organización.
+
+Quinta Las Palmas será el primer cliente piloto y tendrá acceso Profesional gratuito permanente.
+
+## 2. Plan de implementación 7 — Orden obligatorio
+
+1. Auditoría.
+2. Migración multi-tenant.
+3. Seguridad.
+4. Pruebas funcionales.
+5. Abstracción de base de datos.
+6. Migración a PostgreSQL.
+7. Despliegue y lanzamiento.
+
+No se saltean etapas ni se adelantan migraciones de infraestructura. Railway continúa siendo un entorno temporal para el piloto, no una decisión de hosting definitivo.
+
+## 3. Estado de la auditoría
+
+La auditoría inicial y la consolidación de los seis documentos se consideran la base técnica de referencia.
+
+Hallazgos estructurales confirmados:
+
+- 19 tablas actuales.
+- 8 claves foráneas formales.
+- 4 restricciones UNIQUE no correspondientes a claves primarias.
+- 0 restricciones CHECK.
+- 20 índices `CREATE INDEX` en el código: 17 asociados a estructuras vigentes y 3 a `presupuestos`.
+- 11 migraciones versionadas.
+- 115 pruebas existentes; la última verificación informada indica que pasan.
+- Typecheck de servidor y frontend ejecutado con código 0; falta formalizar el script en `package.json` y CI.
+
+La base local y las copias de desarrollo no sustituyen la verificación de la base productiva. No se ha verificado producción ni Railway.
+
+## 4. Arquitectura objetivo
+
+### 4.1 Entidades principales
+
+- `organizations`
+- `properties`
+- `users`
+- `sessions`
+- `platform_admins`
+- `organization_memberships`
+- `property_user_assignments`
+- `roles`
+- `permissions`
+- `membership_roles` o equivalente, según el diseño definitivo
+- `organization_settings`
+- `property_settings`
+- `clients`
+- `plans`
+- `subscriptions`
+- `subscription_events`
+
+Las tablas operativas existentes conservarán sus nombres en español.
+
+### 4.2 Identidad y acceso
+
+- `users.username` será el identificador de inicio de sesión, único sin distinguir mayúsculas y minúsculas.
+- `users.email` será opcional y único cuando esté informado.
+- No se exigirá email verificado para el lanzamiento inicial.
+- Los administradores de plataforma estarán en `platform_admins`, separados de los roles operativos.
+- La membresía organizacional no otorga acceso operativo genérico.
+- Todo acceso operativo requiere una asignación válida a la propiedad.
+- El propietario tendrá asignadas todas las propiedades de su organización.
+- Un empleado tendrá asignadas únicamente las propiedades autorizadas.
+- Cada solicitud validará en el servidor la membresía y la asignación correspondiente.
+- La organización o propiedad seleccionada por el cliente nunca será autoridad por sí sola.
+
+### 4.3 Roles iniciales
+
+- `org_owner`
+- `org_admin`
+- `platform_admin`
+- `property_crm`
+- `property_purchases`
+- `property_finance`
+- `property_admin`
+- `property_viewer`
+
+Correspondencia inicial:
+
+- `administrador` → `org_owner` y `property_admin` en la propiedad inicial.
+- `crm_cobros` → `property_crm`.
+- `compras` → `property_purchases`.
+
+La migración no debe ampliar privilegios por defecto. Los permisos se definirán por propiedad y por acción. El doble control será una regla de negocio independiente de los permisos.
+
+### 4.4 Clientes
+
+- Un cliente tiene un registro único dentro de su organización.
+- Puede tener consultas y reservas en distintas propiedades de esa organización.
+- No se comparte entre organizaciones.
+- Consultas y reservas pertenecen a una propiedad.
+- El historial visible dependerá de los permisos.
+- Cada cliente tendrá un identificador interno UUID.
+- Teléfono y email serán atributos normalizados, no identificadores únicos estrictos.
+- Los posibles duplicados se detectarán mediante reglas y se fusionarán manualmente, con auditoría.
+
+### 4.5 Configuración e internacionalización
+
+`organization_settings` define país, moneda, idioma, locale, zona horaria, formatos y política de doble control.
+
+`property_settings` permite sobrescribir idioma, locale o zona horaria y guardar parámetros operativos propios de la propiedad.
+
+Valores iniciales de Argentina:
+
+- País: AR.
+- Moneda: ARS.
+- Idioma: es.
+- Locale: es-AR.
+- Zona horaria: America/Argentina/Buenos_Aires.
+
+No se hardcodearán esos valores como reglas globales.
+
+### 4.6 Suscripciones
+
+- Una suscripción corresponde a una organización.
+- Los planes y límites se podrán modificar sin duplicar bases de datos ni separar instancias.
+- Quinta Las Palmas tendrá acceso Profesional gratuito permanente.
+- La definición comercial de precios y límites puede completarse posteriormente.
+
+## 5. Alcance de las tablas operativas
+
+La clasificación final debe verificarse contra el uso real de cada tabla y sus consultas.
+
+Criterios aprobados:
+
+- `consultas` y `reservas`: alcance por propiedad y relación con `clients`.
+- `movimientos`, `gastos`, `depositos` y `deposito_devoluciones`: alcance por propiedad.
+- `presupuestos_mensuales`: alcance por propiedad.
+- `listas`: alcance organizacional durante el piloto.
+- `mensajes`, `ajustes`, `papelera_consultas` y `adjuntos`: alcance por propiedad, salvo que el inventario funcional justifique una excepción.
+- `parametros`: separar parámetros organizacionales de los específicos de propiedad.
+- `auditoria`: eventos de plataforma, organización o propiedad con su actor global.
+- `migraciones`: ámbito de plataforma.
+
+Los gastos tendrán `property_id NOT NULL` durante el piloto. Los gastos corporativos compartidos, si aparecen, requerirán un modelo explícito y no un `property_id NULL` ambiguo.
+
+## 6. Integridad financiera y eliminación
+
+Principio: los registros financieros no se borran físicamente en la operación normal.
+
+- Movimientos, gastos, depósitos y devoluciones son inmutables en cuanto a su registro original.
+- Los errores se resuelven mediante anulaciones justificadas y movimientos compensatorios.
+- Las devoluciones de depósitos son inmutables; los errores se compensan con un ajuste que referencia el original.
+- El doble control debe funcionar incluso con registros legados cuyo creador sea nulo.
+- El administrador no debe poder desactivar unilateralmente el doble control sin una política y permiso separado.
+- Reservas con dinero asociado nunca se eliminan.
+- Cancelar una reserva no debe borrar dinero ni reabrir automáticamente una consulta.
+- La devolución de depósitos y la anulación o compensación de cobros son acciones separadas, explícitas y auditadas.
+- Las consultas sin reservas ni vínculos financieros pueden pasar a papelera.
+- Los usuarios se desactivan mediante baja lógica; no se eliminan físicamente.
+
+La regla contable de retención de señas y depósitos ante cancelaciones sigue pendiente de definición de negocio.
+
+## 7. Seguridad y protección
+
+Prioridades:
+
+1. Guardar hashes de tokens de sesión, nunca tokens en texto plano.
+2. Revocar sesiones al cambiar contraseñas y al desactivar usuarios.
+3. Eliminar la descarga global de la base de datos desde el contexto de una organización.
+4. Aplicar autorización por organización y propiedad en cada operación.
+5. Corregir el bypass del doble control y los endpoints de borrado físico.
+6. Neutralizar CSV Formula Injection.
+7. Proteger ICS con token rotatorio, caché privada/no-store y datos mínimos.
+8. Ningún GET público debe crear o rotar tokens.
+9. Desactivar `/api/setup` en SaaS.
+10. Reducir `/api/health` a una respuesta genérica sin datos del cliente.
+11. Endurecer cookies, CSRF, cabeceras, rate limiting y límites de cuerpo.
+12. Capturar cookies malformadas y devolver 401; mapear correctamente errores 413.
+13. Proteger adjuntos con descarga por defecto o vista aislada con CSP sandbox.
+14. Requerir reautenticación para acciones destructivas.
+15. Registrar actor y alcance en altas, cambios y bajas.
+
+El acceso a plataforma estará separado del acceso de las organizaciones.
+
+## 8. Adjuntos, backups y restauración
+
+- Diseñar un `StorageAdapter` para almacenamiento externo.
+- Las claves de almacenamiento deberán quedar aisladas por organización y propiedad.
+- Los backups deben incluir metadatos y archivos binarios.
+- La estrategia objetivo combinará backups nativos de PostgreSQL/PITR y exportaciones lógicas por organización.
+- La restauración global será una operación de plataforma, no una operación de administrador de organización.
+- La restauración debe validar integridad referencial y restaurar también papelera, ajustes y contadores.
+- No debe borrar auditoría.
+- Las migraciones de esquema se ejecutarán como paso controlado de despliegue, no al iniciar cada worker.
+
+## 9. Concurrencia y datos
+
+- En SQLite, establecer `PRAGMA busy_timeout = 5000` y corregir las transacciones identificadas.
+- Las comprobaciones críticas deben ejecutarse dentro de la misma transacción que la escritura.
+- En PostgreSQL, usar bloqueos transaccionales adecuados para cupos por propiedad y fecha.
+- No utilizar un índice parcial fijo para un límite configurable de reservas por día.
+- Los montos se almacenarán con precisión decimal, objetivo `numeric(14,2)`.
+- La presentación podrá mostrar ARS sin decimales.
+- Se deberán revisar índices por alcance y claves compuestas.
+- UUID internos y códigos visibles separados; los códigos pueden tener alcance organizacional o por propiedad según la entidad.
+
+## 10. Decisiones abiertas
+
+- D-04: política contable de retención o devolución ante cancelaciones con seña o depósito.
+- D-08: proveedores de PostgreSQL, almacenamiento, email y pagos; no elegir todavía.
+- D-09: plazos legales de retención y anonimización de datos personales; requiere revisión legal.
+
+Las demás decisiones funcionales de la adenda se consideran definidas para el piloto, sujetas a validación técnica.
+
+## 11. Asignación de hallazgos al Plan 7
+
+La numeración de etapas del documento 05 queda reemplazada por el Plan oficial.
+
+- Etapa 2: modelo multi-tenant, contexto de organización/propiedad, asignaciones, clientes, alcance de tablas, migración de identidad, contratos de acceso y preparación de exportación por organización.
+- Etapa 3: seguridad de sesiones, permisos, doble control, CSRF, rate limiting, CSV, adjuntos, endpoints, auditoría y endurecimiento.
+- Etapa 4: regresión, aislamiento, concurrencia, validaciones y pruebas de restauración.
+- Etapa 5: Repository Pattern, Unit of Work, StorageAdapter, interfaces asíncronas y separación de infraestructura.
+- Etapa 6: PostgreSQL, esquema definitivo, migración de datos, transacciones, bloqueos, constraints, índices y RLS si se justifica.
+- Etapa 7: hosting, backups gestionados, observabilidad, CI/CD, pruebas de restauración y lanzamiento.
+
+Un hallazgo puede requerir trabajo en más de una etapa, pero debe tener una etapa principal y criterios de aceptación claros.
+
+## 12. Primera secuencia de ejecución
+
+1. Preparar el entorno de trabajo y registrar el estado de Git.
+2. Cerrar las verificaciones pendientes sobre una copia consistente de producción, únicamente con autorización escrita del responsable de los datos.
+3. Completar el diseño físico de datos: tablas, columnas, claves, relaciones, constraints e índices.
+4. Definir matriz de roles y permisos por propiedad.
+5. Definir estrategia de migración de datos existentes y códigos visibles.
+6. Aprobar el paquete técnico de etapa 2.
+7. Implementar en bloques pequeños, con tests y revisión de cada bloque.
+8. No tocar producción ni realizar despliegues sin aprobación explícita.
+
+## 13. Reglas de ejecución
+
+- No modificar producción durante auditorías.
+- No ejecutar migraciones destructivas sin copia verificada y plan de reversión.
+- No eliminar `presupuestos` hasta verificar filas y referencias en la base productiva y preservar lo necesario.
+- No introducir cambios de infraestructura antes de la etapa correspondiente.
+- Cada bloque debe informar archivos modificados, migraciones, pruebas ejecutadas, resultados y riesgos pendientes.
+- Mantener `git status` limpio al inicio y registrar exactamente los cambios al final.
+- No hacer commits, push ni despliegues sin autorización.
+- Si aparece una decisión de negocio no resuelta, detener ese bloque y presentar la decisión concreta; no inventar una regla.
+
+**Criterio de cierre:** cada etapa se cierra únicamente cuando sus entregables, pruebas y criterios de aceptación están verificados y aprobados.
